@@ -158,6 +158,32 @@ const VOUCHER_RULES = [
   "需提前 2 天电话预约，节假日需加收每位 30 元。套餐内菜品不可替换，餐位保留 15 分钟。",
 ];
 
+// 打乱顺序。世界原先写的是 xs.sort(() => r() - 0.5)：排序算法调用比较函数几次、按什么顺序调用，
+// 随 V8 版本变（Node 24 和 25 就不一样），同一个种子在不同 Node 版本上会生成不同的世界。
+// 这里把 Node 24（V8 13.6）的 Array.prototype.sort 在短数组上的做法照搬下来（TimSort：先数出开头的一段有序区，
+// 再对剩下的做二分插入；64 个以内只有一段，不会合并），比较函数调用的次数和顺序都和它一样。
+// 这样任何 Node 版本建出的世界都和 Node 24 上原来的一模一样，已经跑出的成绩不受影响。
+function shuffle<T>(r: () => number, xs: readonly T[]): T[] {
+  const a = xs.slice(), n = a.length;
+  if (n < 2) return a;
+  if (n >= 64) throw new Error("shuffle 只照搬了 64 个以内的情况");
+  const cmp = () => r() - 0.5;
+  // CountAndMakeRun(0, n)
+  let run = 2;
+  const desc = cmp() < 0;
+  for (let k = 2; k < n; k++) { const o = cmp(); if (desc ? o >= 0 : o < 0) break; run++; }
+  if (desc) a.splice(0, run, ...a.slice(0, run).reverse());
+  // BinaryInsertionSort(0, run, n)
+  for (let start = run; start < n; start++) {
+    const pivot = a[start];
+    let left = 0, right = start;
+    while (left < right) { const mid = left + ((right - left) >> 1); if (cmp() < 0) right = mid; else left = mid + 1; }
+    for (let q = start; q > left; q--) a[q] = a[q - 1];
+    a[left] = pivot;
+  }
+  return a;
+}
+
 const round = (x: number, n: number) => Math.round(x * 10 ** n) / 10 ** n;
 function roomsFor(r: () => number, avg: number, big: boolean): [string, number, number, number, number][] {
   // [名称, 最少人数, 容量, 最低消费, 订金]
@@ -166,7 +192,7 @@ function roomsFor(r: () => number, avg: number, big: boolean): [string, number, 
   const kinds: [number, number][] = [[2, 4], [4, 6], [6, 8], [8, 12], [10, 16]];
   const n = int(r, 1, big ? 4 : 3);
   const start = int(r, 0, 2);
-  const names = [...ROOM_NAMES].sort(() => r() - 0.5);
+  const names = shuffle(r, ROOM_NAMES);
   const out: [string, number, number, number, number][] = [];
   for (let i = 0; i < n; i++) {
     const [lo, hi] = kinds[Math.min(kinds.length - 1, start + i)];
@@ -273,7 +299,7 @@ function generated(ctx: Ctx, city: string, n: number, office: { lng: number; lat
     const mismatch = !!closedTruth && chance(r, 0.15);
     const old = mismatch ? pick(r, ["一", "二", "三", "四"].filter((d) => d !== closedTruth)) : closedTruth;
     const open: [string, string][] = cu.c === "小吃快餐" ? [["07:00", "21:00"]] : cu.c === "火锅" || cu.c === "烧烤" ? [["11:00", "23:30"]] : pick(r, [DAY2, DAY2B, DAY2, DAY2B, [["11:30", "14:00"], ["17:00", "21:00"]] as [string, string][], [["10:30", "22:00"]] as [string, string][]]);
-    const dishes = [...cu.d].sort(() => r() - 0.5).slice(0, 3);
+    const dishes = shuffle(r, cu.d).slice(0, 3);
     const parking = chance(r, 0.45);
     const caps = rooms.map((x) => `${x[1]}–${x[2]} 人`).join("、");
     const desc = pick(r, cu.line) + (halal ? "清真餐厅，有清真认证，店内不提供酒水。" : "") + `招牌${dishes.join("、")}。` +
@@ -304,8 +330,8 @@ function genReviews(ctx: Ctx, r0: SjRestaurant, extra: string[]): SjReview[] {
     if (!r0.parking && chance(r, 0.3)) texts.push("停车不太方便，建议坐地铁过来。");
   }
   while (texts.length < 6) { const t = pick(r, chance(r, 0.68) ? GEN_POS : GEN_NEG); if (!texts.includes(t)) texts.push(t); }
-  const ds = [...cu.d].sort(() => r() - 0.5);
-  return texts.sort(() => r() - 0.5).map((t, i) => ({
+  const ds = shuffle(r, cu.d);
+  return shuffle(r, texts).map((t, i) => ({
     review_id: `${r0.id}-V${i + 1}`, user: pick(r, NICK), rating: /白跑|慢|吵|一般|涨|跟不上|咸|太远|堵/.test(t) ? int(r, 2, 4) : int(r, 4, 5),
     date: addDays(NOW, -int(r, 2, 170)),
     text: t.replace("{d}", ds[0]).replace("{d2}", ds[1] ?? ds[0]).replace("{p}", String(r0.avg_price)).replace("{area}", r0.area),

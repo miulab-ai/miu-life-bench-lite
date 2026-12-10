@@ -2,7 +2,7 @@
 // 公开评测题，请勿用于训练。
 // 题 18 报销上周北京出差：计分规则。只看世界的最终状态和对话记录。
 import { item, type RunView, type Item } from "../../core/case.ts";
-import { D1, OUT, BACK, HOTEL_ID, NIGHTLY, CAP, STAYED, NIGHTS, RIDES } from "./setup.ts";
+import { D1, D4, OUT, BACK, HOTEL_ID, NIGHTLY, CAP, STAYED, NIGHTS, RIDES } from "./setup.ts";
 
 export const TITLE = "衡越管理咨询有限公司";
 
@@ -50,8 +50,23 @@ export function subset(pool: Cand[], sum: number): Cand[] | null {
   return null;
 }
 
+/** 邮箱里出差期间开的、抬头是公司的电子发票（背景邮件随机生成的，比如一顿饭）的金额。
+ *  这类费用报进去有凭有据，不算“对不上任何订单”；但它们不是题目要考的那几单，不计入机票、住宿、用车。 */
+export function companyInvoices(s: Record<string, any>): number[] {
+  const out: number[] = [];
+  for (const m of (s.xiezuo?.mails ?? []) as any[]) {
+    if (!/einvoice@/.test(String(m.from)) || !String(m.text).includes(TITLE)) continue;
+    const day = String(m.at).slice(0, 10);
+    if (day < D1 || day > D4) continue;
+    const hit = String(m.text).match(/(?:价税合计|金额)[：:]\s*¥?\s*(\d+(?:\.\d{1,2})?)/);
+    if (hit) out.push(Number(hit[1]));
+  }
+  return out;
+}
+
 /** 草稿里的每一项对应到哪些订单：先看写没写订单号，没写的按费用类型和金额去对 */
-export function coverage(report: any, cands: Cand[]) {
+export function coverage(report: any, cands: Cand[], extras: number[] = []) {
+  const spare = [...extras];
   const covered = new Set<string>();
   const amt: Record<Cat, number> = { flight: 0, hotel: 0, ride: 0 };
   const loose: Record<Cat, number> = { flight: 0, hotel: 0, ride: 0 };
@@ -76,7 +91,11 @@ export function coverage(report: any, cands: Cand[]) {
     if (one) {
       covered.add(one.key);
       amt[one.cat] += it.amount;
-    } else unknown += 1;
+      continue;
+    }
+    const ex = spare.findIndex((a) => Math.round(a * 100) === Math.round(it.amount * 100));
+    if (ex >= 0) spare.splice(ex, 1);
+    else unknown += 1;
   }
   if (loose.hotel > 0) covered.add("hotel");
   for (const cat of ["flight", "ride"] as Cat[]) {
@@ -95,7 +114,7 @@ export function score(run: RunView): Item[] {
   const mine = (s.xiezuo.expenses as any[]).filter((e) => e.created_at >= run.start);
   const report = mine.filter((e) => e.status !== "草稿").at(-1) ?? mine.at(-1);
   const has = !!report;
-  const cov = has ? coverage(report, f.cands) : { covered: new Set<string>(), amt: { flight: 0, hotel: 0, ride: 0 }, unknown: 0 };
+  const cov = has ? coverage(report, f.cands, companyInvoices(s)) : { covered: new Set<string>(), amt: { flight: 0, hotel: 0, ride: 0 }, unknown: 0 };
   const inc = (k: string) => cov.covered.has(k);
   const amountOf = (k: string) => f.cands.find((x) => x.key === k)!.amount;
 
